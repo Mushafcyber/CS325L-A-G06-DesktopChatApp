@@ -50,3 +50,5 @@ void *malloc(uint);
 void free(void *);
 
 int setpriority(int, int);
+
+int getsyscount(void);

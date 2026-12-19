@@ -123,6 +123,7 @@ allocproc(void)
 
 found:
   p->pid = allocpid();
+  p->syscount = 0;
   p->priority = 5;
   p->state = USED;
 
