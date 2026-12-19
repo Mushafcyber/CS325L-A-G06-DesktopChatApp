@@ -1,0 +1,142 @@
+From 6de686973de9e1e4ca1da75990ec7f1fb40cf7a1 Mon Sep 17 00:00:00 2001
+From: "Muhammad Abdullah (242832)" <ma6836174@gmail.com>
+Date: Sat, 19 Dec 2026 13:17:39 -0500
+Subject: [PATCH] xv6: Integrate AI-assisted getsyscount and sctest
+
+---
+ xv6/Makefile         |  1 +
+ xv6/kernel/proc.c    |  1 +
+ xv6/kernel/proc.h    |  1 +
+ xv6/kernel/syscall.c |  3 +++
+ xv6/kernel/syscall.h |  2 ++
+ xv6/kernel/sysproc.c |  2 ++
+ xv6/user/sctest.c    | 11 +++++++++++
+ xv6/user/user.h      |  2 ++
+ xv6/user/usys.pl     |  2 ++
+ 9 files changed, 25 insertions(+)
+ create mode 100644 xv6/user/sctest.c
+
+diff --git a/xv6/Makefile b/xv6/Makefile
+index fefe11f..3e9d325 100644
+--- a/xv6/Makefile
++++ b/xv6/Makefile
+@@ -132,6 +132,7 @@ mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
+ 
+ UPROGS=\
+ 	$U/_priotest\
++	$U/_sctest\
+ 	$U/_cat\
+ 	$U/_echo\
+ 	$U/_forktest\
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index 4893a3e..77a370b 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -123,6 +123,7 @@ allocproc(void)
+ 
+ found:
+   p->pid = allocpid();
++  p->syscount = 0;
+   p->priority = 5;
+   p->state = USED;
+ 
+diff --git a/xv6/kernel/proc.h b/xv6/kernel/proc.h
+index 76befdb..1b20bae 100644
+--- a/xv6/kernel/proc.h
++++ b/xv6/kernel/proc.h
+@@ -88,6 +88,7 @@ struct proc {
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
+   int priority;
++  uint syscount;
+   int pid;              // Process ID
+ 
+   // wait_lock must be held when using this:
+diff --git a/xv6/kernel/syscall.c b/xv6/kernel/syscall.c
+index 5a8a367..e049b22 100644
+--- a/xv6/kernel/syscall.c
++++ b/xv6/kernel/syscall.c
+@@ -103,6 +103,7 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_setpriority(void);
++extern uint64 sys_getsyscount(void);
+ extern uint64 sys_sync(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+@@ -131,6 +132,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
+   [SYS_setpriority] = sys_setpriority,
++  [SYS_getsyscount] = sys_getsyscount,
+   [SYS_sync]    = sys_sync,
+   // clang-format on
+ };
+@@ -143,6 +145,7 @@ syscall(void)
+ 
+   num = p->trapframe->a7;
+   if (num > 0 && num < NELEM(syscalls) && syscalls[num]) {
++    p->syscount++;
+     // Use num to lookup the system call function for num, call it,
+     // and store its return value in p->trapframe->a0
+     p->trapframe->a0 = syscalls[num]();
+diff --git a/xv6/kernel/syscall.h b/xv6/kernel/syscall.h
+index 342889a..cb6b119 100644
+--- a/xv6/kernel/syscall.h
++++ b/xv6/kernel/syscall.h
+@@ -23,3 +23,5 @@
+ #define SYS_sync   22
+ 
+ #define SYS_setpriority 23
++
++#define SYS_getsyscount 24
+diff --git a/xv6/kernel/sysproc.c b/xv6/kernel/sysproc.c
+index cd25557..f39e396 100644
+--- a/xv6/kernel/sysproc.c
++++ b/xv6/kernel/sysproc.c
+@@ -110,3 +110,5 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++uint64 sys_getsyscount(void) { return myproc()->syscount; }
+diff --git a/xv6/user/sctest.c b/xv6/user/sctest.c
+new file mode 100644
+index 0000000..e7e289d
+--- /dev/null
++++ b/xv6/user/sctest.c
+@@ -0,0 +1,11 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int main(void) {
++  int a=getsyscount();
++  getpid(); getpid();
++  int b=getsyscount();
++  int ok=b-a==3;
++  printf("sctest %s delta=%d\n",ok?"PASS":"FAIL",b-a);
++  exit(!ok);
++}
+diff --git a/xv6/user/user.h b/xv6/user/user.h
+index f493cab..d18b15d 100644
+--- a/xv6/user/user.h
++++ b/xv6/user/user.h
+@@ -50,3 +50,5 @@ void *malloc(uint);
+ void free(void *);
+ 
+ int setpriority(int, int);
++
++int getsyscount(void);
+diff --git a/xv6/user/usys.pl b/xv6/user/usys.pl
+index 93b2521..5bbbc47 100755
+--- a/xv6/user/usys.pl
++++ b/xv6/user/usys.pl
+@@ -45,3 +45,5 @@ entry("uptime");
+ entry("sync");
+ 
+ entry("setpriority");
++
++entry("getsyscount");
+-- 
+2.53.0
+
