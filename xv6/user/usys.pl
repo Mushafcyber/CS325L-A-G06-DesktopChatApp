@@ -47,3 +47,5 @@ entry("sync");
 entry("setpriority");
 
 entry("getsyscount");
+
+entry("wait2");

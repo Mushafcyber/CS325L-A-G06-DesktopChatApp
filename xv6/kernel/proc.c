@@ -123,7 +123,8 @@ allocproc(void)
 
 found:
   p->pid = allocpid();
-  p->syscount = 0;
+  p->born = __atomic_load_n(&ticks, __ATOMIC_RELAXED);
+  p->elapsed=0;
   p->syscount = 0;
   p->priority = 5;
   p->state = USED;
@@ -357,6 +358,7 @@ kexit(int status)
 
   acquire(&p->lock);
 
+  p->elapsed=__atomic_load_n(&ticks,__ATOMIC_RELAXED)-p->born;
   p->xstate = status;
   p->state = ZOMBIE;
 
@@ -369,8 +371,8 @@ kexit(int status)
 
 // Wait for a child process to exit and return its pid.
 // Return -1 if this process has no children.
-int
-kwait(uint64 addr)
+static int
+waitcommon(uint64 addr, uint64 elapsed)
 {
   struct proc *pp;
   int havekids, pid;
@@ -393,6 +395,12 @@ kwait(uint64 addr)
           if (addr != 0 &&
               copyout(p->pagetable, p->sz, addr, (char *)&pp->xstate,
                       sizeof(pp->xstate)) < 0) {
+            release(&pp->lock);
+            release(&wait_lock);
+            return -1;
+          }
+          if(elapsed && copyout(p->pagetable,p->sz,elapsed,
+                                (char *)&pp->elapsed,sizeof(pp->elapsed))<0){
             release(&pp->lock);
             release(&wait_lock);
             return -1;
@@ -741,4 +749,14 @@ sys_setpriority(void)
     release(&p->lock);
   }
   return -1;
+}
+
+int kwait(uint64 addr) { return waitcommon(addr,0); }
+
+uint64 sys_wait2(void)
+{
+  uint64 status, elapsed;
+  argaddr(0,&status);
+  argaddr(1,&elapsed);
+  return waitcommon(status,elapsed);
 }

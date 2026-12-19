@@ -25,3 +25,5 @@
 #define SYS_setpriority 23
 
 #define SYS_getsyscount 24
+
+#define SYS_wait2 25

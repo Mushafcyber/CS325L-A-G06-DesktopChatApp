@@ -89,6 +89,7 @@ struct proc {
   int xstate;           // Exit status to be returned to parent's wait
   int priority;
   uint syscount;
+  uint born, elapsed;
   int pid;              // Process ID
 
   // wait_lock must be held when using this:

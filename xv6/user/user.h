@@ -52,3 +52,5 @@ void free(void *);
 int setpriority(int, int);
 
 int getsyscount(void);
+
+int wait2(int *, int *);
