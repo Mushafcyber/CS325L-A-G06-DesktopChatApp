@@ -1,0 +1,149 @@
+diff --git a/Makefile b/Makefile
+index a26f3db..49e907d 100644
+--- a/Makefile
++++ b/Makefile
+@@ -131,6 +131,7 @@ mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
+ .PRECIOUS: %.o
+ 
+ UPROGS=\
++	$U/_w2test\
+ 	$U/_cat\
+ 	$U/_echo\
+ 	$U/_forktest\
+diff --git a/kernel/proc.c b/kernel/proc.c
+index 31f23a3..8ace9a5 100644
+--- a/kernel/proc.c
++++ b/kernel/proc.c
+@@ -123,6 +123,8 @@ allocproc(void)
+ 
+ found:
+   p->pid = allocpid();
++  p->born = __atomic_load_n(&ticks, __ATOMIC_RELAXED);
++  p->elapsed=0;
+   p->state = USED;
+ 
+   // Allocate a trapframe page.
+@@ -354,6 +356,7 @@ kexit(int status)
+ 
+   acquire(&p->lock);
+ 
++  p->elapsed=__atomic_load_n(&ticks,__ATOMIC_RELAXED)-p->born;
+   p->xstate = status;
+   p->state = ZOMBIE;
+ 
+@@ -366,8 +369,8 @@ kexit(int status)
+ 
+ // Wait for a child process to exit and return its pid.
+ // Return -1 if this process has no children.
+-int
+-kwait(uint64 addr)
++static int
++waitcommon(uint64 addr, uint64 elapsed)
+ {
+   struct proc *pp;
+   int havekids, pid;
+@@ -394,6 +397,12 @@ kwait(uint64 addr)
+             release(&wait_lock);
+             return -1;
+           }
++          if(elapsed && copyout(p->pagetable,p->sz,elapsed,
++                                (char *)&pp->elapsed,sizeof(pp->elapsed))<0){
++            release(&pp->lock);
++            release(&wait_lock);
++            return -1;
++          }
+           pp->parent = 0;
+           freeproc(pp);
+           release(&pp->lock);
+@@ -701,3 +710,13 @@ procdump(void)
+     printk("\n");
+   }
+ }
++
++int kwait(uint64 addr) { return waitcommon(addr,0); }
++
++uint64 sys_wait2(void)
++{
++  uint64 status, elapsed;
++  argaddr(0,&status);
++  argaddr(1,&elapsed);
++  return waitcommon(status,elapsed);
++}
+diff --git a/kernel/proc.h b/kernel/proc.h
+index 5603697..2215610 100644
+--- a/kernel/proc.h
++++ b/kernel/proc.h
+@@ -87,6 +87,7 @@ struct proc {
+   void *chan;           // If non-zero, sleeping on chan
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
++  uint born, elapsed;
+   int pid;              // Process ID
+ 
+   // wait_lock must be held when using this:
+diff --git a/kernel/syscall.c b/kernel/syscall.c
+index 1800f20..39118d5 100644
+--- a/kernel/syscall.c
++++ b/kernel/syscall.c
+@@ -102,6 +102,7 @@ extern uint64 sys_unlink(void);
+ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
++extern uint64 sys_wait2(void);
+ extern uint64 sys_sync(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+@@ -129,6 +130,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_link]    = sys_link,
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
++  [SYS_wait2] = sys_wait2,
+   [SYS_sync]    = sys_sync,
+   // clang-format on
+ };
+diff --git a/kernel/syscall.h b/kernel/syscall.h
+index 5a4a39f..e85f7f4 100644
+--- a/kernel/syscall.h
++++ b/kernel/syscall.h
+@@ -21,3 +21,5 @@
+ #define SYS_mkdir  20
+ #define SYS_close  21
+ #define SYS_sync   22
++
++#define SYS_wait2 25
+diff --git a/user/user.h b/user/user.h
+index 29aad59..241c5d5 100644
+--- a/user/user.h
++++ b/user/user.h
+@@ -48,3 +48,5 @@ void printf(const char *, ...) __attribute__((format(printf, 1, 2)));
+ // umalloc.c
+ void *malloc(uint);
+ void free(void *);
++
++int wait2(int *, int *);
+diff --git a/user/usys.pl b/user/usys.pl
+index 4d054e8..6d1f53e 100755
+--- a/user/usys.pl
++++ b/user/usys.pl
+@@ -43,3 +43,5 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++
++entry("wait2");
+diff --git a/user/w2test.c b/user/w2test.c
+new file mode 100644
+index 0000000..c907620
+--- /dev/null
++++ b/user/w2test.c
+@@ -0,0 +1,10 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int main(void) {
++  int status=-1,t=-1,pid=fork();
++  if(pid==0){pause(5); exit(42);}
++  int ok=pid>0 && wait2(&status,&t)==pid && status==42 && t>=5;
++  printf("w2test %s status=%d elapsed=%d\n",ok?"PASS":"FAIL",status,t);
++  exit(!ok);
++}

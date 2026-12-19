@@ -1,0 +1,121 @@
+diff --git a/Makefile b/Makefile
+index a26f3db..fa91a08 100644
+--- a/Makefile
++++ b/Makefile
+@@ -131,6 +131,7 @@ mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
+ .PRECIOUS: %.o
+ 
+ UPROGS=\
++	$U/_sctest\
+ 	$U/_cat\
+ 	$U/_echo\
+ 	$U/_forktest\
+diff --git a/kernel/proc.c b/kernel/proc.c
+index 31f23a3..fbdbde7 100644
+--- a/kernel/proc.c
++++ b/kernel/proc.c
+@@ -123,6 +123,7 @@ allocproc(void)
+ 
+ found:
+   p->pid = allocpid();
++  p->syscount = 0;
+   p->state = USED;
+ 
+   // Allocate a trapframe page.
+diff --git a/kernel/proc.h b/kernel/proc.h
+index 5603697..275df9b 100644
+--- a/kernel/proc.h
++++ b/kernel/proc.h
+@@ -87,6 +87,7 @@ struct proc {
+   void *chan;           // If non-zero, sleeping on chan
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
++  uint syscount;
+   int pid;              // Process ID
+ 
+   // wait_lock must be held when using this:
+diff --git a/kernel/syscall.c b/kernel/syscall.c
+index 1800f20..248a24b 100644
+--- a/kernel/syscall.c
++++ b/kernel/syscall.c
+@@ -102,6 +102,7 @@ extern uint64 sys_unlink(void);
+ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
++extern uint64 sys_getsyscount(void);
+ extern uint64 sys_sync(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+@@ -129,6 +130,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_link]    = sys_link,
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
++  [SYS_getsyscount] = sys_getsyscount,
+   [SYS_sync]    = sys_sync,
+   // clang-format on
+ };
+@@ -141,6 +143,7 @@ syscall(void)
+ 
+   num = p->trapframe->a7;
+   if (num > 0 && num < NELEM(syscalls) && syscalls[num]) {
++    p->syscount++;
+     // Use num to lookup the system call function for num, call it,
+     // and store its return value in p->trapframe->a0
+     p->trapframe->a0 = syscalls[num]();
+diff --git a/kernel/syscall.h b/kernel/syscall.h
+index 5a4a39f..4c99b3f 100644
+--- a/kernel/syscall.h
++++ b/kernel/syscall.h
+@@ -21,3 +21,5 @@
+ #define SYS_mkdir  20
+ #define SYS_close  21
+ #define SYS_sync   22
++
++#define SYS_getsyscount 24
+diff --git a/kernel/sysproc.c b/kernel/sysproc.c
+index cd25557..f39e396 100644
+--- a/kernel/sysproc.c
++++ b/kernel/sysproc.c
+@@ -110,3 +110,5 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++uint64 sys_getsyscount(void) { return myproc()->syscount; }
+diff --git a/user/sctest.c b/user/sctest.c
+new file mode 100644
+index 0000000..e7e289d
+--- /dev/null
++++ b/user/sctest.c
+@@ -0,0 +1,11 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int main(void) {
++  int a=getsyscount();
++  getpid(); getpid();
++  int b=getsyscount();
++  int ok=b-a==3;
++  printf("sctest %s delta=%d\n",ok?"PASS":"FAIL",b-a);
++  exit(!ok);
++}
+diff --git a/user/user.h b/user/user.h
+index 29aad59..bd12429 100644
+--- a/user/user.h
++++ b/user/user.h
+@@ -48,3 +48,5 @@ void printf(const char *, ...) __attribute__((format(printf, 1, 2)));
+ // umalloc.c
+ void *malloc(uint);
+ void free(void *);
++
++int getsyscount(void);
+diff --git a/user/usys.pl b/user/usys.pl
+index 4d054e8..9367afc 100755
+--- a/user/usys.pl
++++ b/user/usys.pl
+@@ -43,3 +43,5 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++
++entry("getsyscount");

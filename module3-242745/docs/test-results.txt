@@ -1,0 +1,43 @@
+python3 tests/integration.py
+PASS room routing, isolation and persistent logger
+PASS SIGCHLD reaping, closed state and rejoin
+PASS group pause at 65536 bytes, resume, 5 MiB MD5 and notification
+PASS two-worker limit, cancellation and queue promotion
+PASS five-second SIGALRM heartbeat
+PASS server disconnect, SIGINT, partial and FIFO cleanup
+QT_QPA_PLATFORM=offscreen ./bin/desktop --smoke
+python3 tests/shutdown.py
+PASS GUI SIGINT while paused, no process group, partial file or FIFO left
+
+xv6 kernel is booting
+
+init: starting sh
+$ priotest
+priotest PASS order=HL (use CPUS=1)
+$ QEMU: Terminated
+
+xv6 kernel is booting
+
+init: starting sh
+$ sctest
+sctest PASS delta=3
+$ QEMU: Terminated
+
+xv6 kernel is booting
+
+init: starting sh
+$ w2test
+w2test PASS status=42 elapsed=5
+$ QEMU: Terminated
+
+xv6 kernel is booting
+
+init: starting sh
+$ priotest
+priotest PASS order=HL (use CPUS=1)
+$ sctest
+sctest PASS delta=3
+$ w2test
+w2test PASS status=42 elapsed=5
+$ QEMU: Terminated
+
