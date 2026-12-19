@@ -1,0 +1,170 @@
+From e9220c7e6e83c95c3e7bcc2955b3f064f5546896 Mon Sep 17 00:00:00 2001
+From: "Abdul Ahad (242745)" <abdulahad25423@gmail.com>
+Date: Sat, 19 Dec 2026 13:25:09 -0500
+Subject: [PATCH] xv6: Integrate AI-assisted wait2 and child timing test
+
+---
+ xv6/Makefile         |  1 +
+ xv6/kernel/proc.c    | 24 +++++++++++++++++++++---
+ xv6/kernel/proc.h    |  1 +
+ xv6/kernel/syscall.c |  2 ++
+ xv6/kernel/syscall.h |  2 ++
+ xv6/user/user.h      |  2 ++
+ xv6/user/usys.pl     |  2 ++
+ xv6/user/w2test.c    | 10 ++++++++++
+ 8 files changed, 41 insertions(+), 3 deletions(-)
+ create mode 100644 xv6/user/w2test.c
+
+diff --git a/xv6/Makefile b/xv6/Makefile
+index 3e9d325..acec29a 100644
+--- a/xv6/Makefile
++++ b/xv6/Makefile
+@@ -133,6 +133,7 @@ mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
+ UPROGS=\
+ 	$U/_priotest\
+ 	$U/_sctest\
++	$U/_w2test\
+ 	$U/_cat\
+ 	$U/_echo\
+ 	$U/_forktest\
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index d3293ce..01e42b7 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -123,7 +123,8 @@ allocproc(void)
+ 
+ found:
+   p->pid = allocpid();
+-  p->syscount = 0;
++  p->born = __atomic_load_n(&ticks, __ATOMIC_RELAXED);
++  p->elapsed=0;
+   p->syscount = 0;
+   p->priority = 5;
+   p->state = USED;
+@@ -357,6 +358,7 @@ kexit(int status)
+ 
+   acquire(&p->lock);
+ 
++  p->elapsed=__atomic_load_n(&ticks,__ATOMIC_RELAXED)-p->born;
+   p->xstate = status;
+   p->state = ZOMBIE;
+ 
+@@ -369,8 +371,8 @@ kexit(int status)
+ 
+ // Wait for a child process to exit and return its pid.
+ // Return -1 if this process has no children.
+-int
+-kwait(uint64 addr)
++static int
++waitcommon(uint64 addr, uint64 elapsed)
+ {
+   struct proc *pp;
+   int havekids, pid;
+@@ -397,6 +399,12 @@ kwait(uint64 addr)
+             release(&wait_lock);
+             return -1;
+           }
++          if(elapsed && copyout(p->pagetable,p->sz,elapsed,
++                                (char *)&pp->elapsed,sizeof(pp->elapsed))<0){
++            release(&pp->lock);
++            release(&wait_lock);
++            return -1;
++          }
+           pp->parent = 0;
+           freeproc(pp);
+           release(&pp->lock);
+@@ -742,3 +750,13 @@ sys_setpriority(void)
+   }
+   return -1;
+ }
++
++int kwait(uint64 addr) { return waitcommon(addr,0); }
++
++uint64 sys_wait2(void)
++{
++  uint64 status, elapsed;
++  argaddr(0,&status);
++  argaddr(1,&elapsed);
++  return waitcommon(status,elapsed);
++}
+diff --git a/xv6/kernel/proc.h b/xv6/kernel/proc.h
+index 1b20bae..90f2b1c 100644
+--- a/xv6/kernel/proc.h
++++ b/xv6/kernel/proc.h
+@@ -89,6 +89,7 @@ struct proc {
+   int xstate;           // Exit status to be returned to parent's wait
+   int priority;
+   uint syscount;
++  uint born, elapsed;
+   int pid;              // Process ID
+ 
+   // wait_lock must be held when using this:
+diff --git a/xv6/kernel/syscall.c b/xv6/kernel/syscall.c
+index e049b22..88d198c 100644
+--- a/xv6/kernel/syscall.c
++++ b/xv6/kernel/syscall.c
+@@ -104,6 +104,7 @@ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_setpriority(void);
+ extern uint64 sys_getsyscount(void);
++extern uint64 sys_wait2(void);
+ extern uint64 sys_sync(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+@@ -133,6 +134,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_close]   = sys_close,
+   [SYS_setpriority] = sys_setpriority,
+   [SYS_getsyscount] = sys_getsyscount,
++  [SYS_wait2] = sys_wait2,
+   [SYS_sync]    = sys_sync,
+   // clang-format on
+ };
+diff --git a/xv6/kernel/syscall.h b/xv6/kernel/syscall.h
+index cb6b119..9ea1a70 100644
+--- a/xv6/kernel/syscall.h
++++ b/xv6/kernel/syscall.h
+@@ -25,3 +25,5 @@
+ #define SYS_setpriority 23
+ 
+ #define SYS_getsyscount 24
++
++#define SYS_wait2 25
+diff --git a/xv6/user/user.h b/xv6/user/user.h
+index d18b15d..4ef3809 100644
+--- a/xv6/user/user.h
++++ b/xv6/user/user.h
+@@ -52,3 +52,5 @@ void free(void *);
+ int setpriority(int, int);
+ 
+ int getsyscount(void);
++
++int wait2(int *, int *);
+diff --git a/xv6/user/usys.pl b/xv6/user/usys.pl
+index 5bbbc47..fff84d2 100755
+--- a/xv6/user/usys.pl
++++ b/xv6/user/usys.pl
+@@ -47,3 +47,5 @@ entry("sync");
+ entry("setpriority");
+ 
+ entry("getsyscount");
++
++entry("wait2");
+diff --git a/xv6/user/w2test.c b/xv6/user/w2test.c
+new file mode 100644
+index 0000000..c907620
+--- /dev/null
++++ b/xv6/user/w2test.c
+@@ -0,0 +1,10 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int main(void) {
++  int status=-1,t=-1,pid=fork();
++  if(pid==0){pause(5); exit(42);}
++  int ok=pid>0 && wait2(&status,&t)==pid && status==42 && t>=5;
++  printf("w2test %s status=%d elapsed=%d\n",ok?"PASS":"FAIL",status,t);
++  exit(!ok);
++}
+-- 
+2.25.1
+
