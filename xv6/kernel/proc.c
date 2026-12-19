@@ -123,6 +123,7 @@ allocproc(void)
 
 found:
   p->pid = allocpid();
+  p->priority = 5;
   p->state = USED;
 
   // Allocate a trapframe page.
@@ -431,6 +432,7 @@ scheduler(void)
   struct proc *p;
   struct cpu *c = mycpu();
 
+  int cursor=0;
   c->proc = 0;
   for (;;) {
     // The most recent process to run may have had interrupts
@@ -442,9 +444,27 @@ scheduler(void)
     intr_off();
 
     int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
+    // Scan from the previous winner's successor. Never hold two proc locks.
+    int best=-1, level=-1;
+    for(int k=0;k<NPROC;k++){
+      int i=(cursor+k)%NPROC;
+      p=&proc[i];
       acquire(&p->lock);
-      if (p->state == RUNNABLE) {
+      if(p->state==RUNNABLE && p->priority>level){
+        level=p->priority;
+        best=i;
+      }
+      release(&p->lock);
+    }
+    if(best>=0){
+      p=&proc[best];
+      acquire(&p->lock);
+      if(p->state!=RUNNABLE || p->priority!=level){
+        release(&p->lock);
+        continue;
+      }
+      cursor=(best+1)%NPROC;
+      {
         // Switch to chosen process.  It is the process's job
         // to release its lock and then reacquire it
         // before jumping back to us.
@@ -700,4 +720,23 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
   }
+}
+
+uint64
+sys_setpriority(void)
+{
+  int pid, level;
+  argint(0,&pid);
+  argint(1,&level);
+  if(level<0 || level>9) return -1;
+  for(struct proc *p=proc;p<&proc[NPROC];p++){
+    acquire(&p->lock);
+    if(p->state!=UNUSED && p->pid==pid){
+      p->priority=level;
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
 }
