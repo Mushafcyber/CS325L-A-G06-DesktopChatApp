@@ -1,0 +1,9 @@
+QT += widgets
+CONFIG += c++17
+TARGET = desktop
+DESTDIR = $$PWD/../bin
+SOURCES += main.cpp
+HEADERS += ../common.hpp
+LIBS += -pthread
+HEADERS += lab.hpp
+DISTFILES += actions.inc layout.inc
