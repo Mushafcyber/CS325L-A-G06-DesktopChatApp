@@ -1,7 +1,7 @@
 From 6de686973de9e1e4ca1da75990ec7f1fb40cf7a1 Mon Sep 17 00:00:00 2001
 From: "Muhammad Abdullah (242832)" <ma6836174@gmail.com>
 Date: Sat, 19 Dec 2026 13:17:39 -0500
-Subject: [PATCH] xv6: Integrate AI-assisted getsyscount and sctest
+Subject: [PATCH 1/2] xv6: Integrate AI-assisted getsyscount and sctest
 
 ---
  xv6/Makefile         |  1 +
@@ -137,6 +137,31 @@ index 93b2521..5bbbc47 100755
  entry("setpriority");
 +
 +entry("getsyscount");
+-- 
+2.53.0
+
+
+From 90e74bd45d82570d3ec5a6d1cc5367dd0356095b Mon Sep 17 00:00:00 2001
+From: "Muhammad Abdullah (242832)" <ma6836174@gmail.com>
+Date: Sat, 19 Dec 2026 13:18:32 -0500
+Subject: [PATCH 2/2] xv6: Integrate AI-assisted getsyscount and sctest
+
+---
+ xv6/kernel/proc.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index 77a370b..d3293ce 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -124,6 +124,7 @@ allocproc(void)
+ found:
+   p->pid = allocpid();
+   p->syscount = 0;
++  p->syscount = 0;
+   p->priority = 5;
+   p->state = USED;
+ 
 -- 
 2.53.0
 
