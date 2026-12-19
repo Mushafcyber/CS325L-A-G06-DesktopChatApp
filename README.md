@@ -2,7 +2,7 @@
 
 Air University Islamabad • CS-325L • Section A • G06
 
-Initial repository scaffold. The untouched MIT xv6-riscv source is in xv6/ with its LICENSE. The desktop implementation and submission artifacts are still to be developed by the team. Update this README as each component is implemented.
+Relay Desktop Chat Application featuring multi-process chat,IPC, file transfers, scheduling experiments, process group managements and xv6 kernel extensions.
 
 | Directory | Owner | Scope |
 | --- | --- | --- |
