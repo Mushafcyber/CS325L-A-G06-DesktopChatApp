@@ -1,0 +1,194 @@
+From 3a50c36f2ddb160614510cc2675e6d055aaaf81f Mon Sep 17 00:00:00 2001
+From: "Mushaf Abbas Ali (242730)" <mushafabbas397@gmail.com>
+Date: Sat, 19 Dec 2026 12:30:58 -0500
+Subject: [PATCH] xv6: Integrate AI-assisted priority scheduler and setpriority
+
+---
+ xv6/Makefile         |  1 +
+ xv6/kernel/proc.c    | 43 +++++++++++++++++++++++++++++++++++++++++--
+ xv6/kernel/proc.h    |  1 +
+ xv6/kernel/syscall.c |  2 ++
+ xv6/kernel/syscall.h |  2 ++
+ xv6/user/priotest.c  | 21 +++++++++++++++++++++
+ xv6/user/user.h      |  2 ++
+ xv6/user/usys.pl     |  2 ++
+ 8 files changed, 72 insertions(+), 2 deletions(-)
+ create mode 100644 xv6/user/priotest.c
+
+diff --git a/xv6/Makefile b/xv6/Makefile
+index a26f3db..fefe11f 100644
+--- a/xv6/Makefile
++++ b/xv6/Makefile
+@@ -131,6 +131,7 @@ mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
+ .PRECIOUS: %.o
+ 
+ UPROGS=\
++	$U/_priotest\
+ 	$U/_cat\
+ 	$U/_echo\
+ 	$U/_forktest\
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index 31f23a3..4893a3e 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -123,6 +123,7 @@ allocproc(void)
+ 
+ found:
+   p->pid = allocpid();
++  p->priority = 5;
+   p->state = USED;
+ 
+   // Allocate a trapframe page.
+@@ -431,6 +432,7 @@ scheduler(void)
+   struct proc *p;
+   struct cpu *c = mycpu();
+ 
++  int cursor=0;
+   c->proc = 0;
+   for (;;) {
+     // The most recent process to run may have had interrupts
+@@ -442,9 +444,27 @@ scheduler(void)
+     intr_off();
+ 
+     int found = 0;
+-    for (p = proc; p < &proc[NPROC]; p++) {
++    // Scan from the previous winner's successor. Never hold two proc locks.
++    int best=-1, level=-1;
++    for(int k=0;k<NPROC;k++){
++      int i=(cursor+k)%NPROC;
++      p=&proc[i];
+       acquire(&p->lock);
+-      if (p->state == RUNNABLE) {
++      if(p->state==RUNNABLE && p->priority>level){
++        level=p->priority;
++        best=i;
++      }
++      release(&p->lock);
++    }
++    if(best>=0){
++      p=&proc[best];
++      acquire(&p->lock);
++      if(p->state!=RUNNABLE || p->priority!=level){
++        release(&p->lock);
++        continue;
++      }
++      cursor=(best+1)%NPROC;
++      {
+         // Switch to chosen process.  It is the process's job
+         // to release its lock and then reacquire it
+         // before jumping back to us.
+@@ -701,3 +721,22 @@ procdump(void)
+     printk("\n");
+   }
+ }
++
++uint64
++sys_setpriority(void)
++{
++  int pid, level;
++  argint(0,&pid);
++  argint(1,&level);
++  if(level<0 || level>9) return -1;
++  for(struct proc *p=proc;p<&proc[NPROC];p++){
++    acquire(&p->lock);
++    if(p->state!=UNUSED && p->pid==pid){
++      p->priority=level;
++      release(&p->lock);
++      return 0;
++    }
++    release(&p->lock);
++  }
++  return -1;
++}
+diff --git a/xv6/kernel/proc.h b/xv6/kernel/proc.h
+index 5603697..76befdb 100644
+--- a/xv6/kernel/proc.h
++++ b/xv6/kernel/proc.h
+@@ -87,6 +87,7 @@ struct proc {
+   void *chan;           // If non-zero, sleeping on chan
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
++  int priority;
+   int pid;              // Process ID
+ 
+   // wait_lock must be held when using this:
+diff --git a/xv6/kernel/syscall.c b/xv6/kernel/syscall.c
+index 1800f20..5a8a367 100644
+--- a/xv6/kernel/syscall.c
++++ b/xv6/kernel/syscall.c
+@@ -102,6 +102,7 @@ extern uint64 sys_unlink(void);
+ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
++extern uint64 sys_setpriority(void);
+ extern uint64 sys_sync(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+@@ -129,6 +130,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_link]    = sys_link,
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
++  [SYS_setpriority] = sys_setpriority,
+   [SYS_sync]    = sys_sync,
+   // clang-format on
+ };
+diff --git a/xv6/kernel/syscall.h b/xv6/kernel/syscall.h
+index 5a4a39f..342889a 100644
+--- a/xv6/kernel/syscall.h
++++ b/xv6/kernel/syscall.h
+@@ -21,3 +21,5 @@
+ #define SYS_mkdir  20
+ #define SYS_close  21
+ #define SYS_sync   22
++
++#define SYS_setpriority 23
+diff --git a/xv6/user/priotest.c b/xv6/user/priotest.c
+new file mode 100644
+index 0000000..5e6770b
+--- /dev/null
++++ b/xv6/user/priotest.c
+@@ -0,0 +1,21 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int main(void) {
++  int me=getpid(), f[2], status;
++  if(pipe(f)<0 || setpriority(me,9)<0) exit(1);
++  int low=fork();
++  if(low==0){write(f[1],"L",1); exit(0);}
++  int high=fork();
++  if(high==0){write(f[1],"H",1); exit(0);}
++  if(low<0 || high<0) exit(1);
++  setpriority(low,1);
++  setpriority(high,8);
++  char a=0,b=0;
++  read(f[0],&a,1);
++  read(f[0],&b,1);
++  wait(&status); wait(&status);
++  int ok=a=='H' && b=='L' && setpriority(me,10)==-1;
++  printf("priotest %s order=%c%c (use CPUS=1)\n",ok?"PASS":"FAIL",a,b);
++  exit(!ok);
++}
+diff --git a/xv6/user/user.h b/xv6/user/user.h
+index 29aad59..f493cab 100644
+--- a/xv6/user/user.h
++++ b/xv6/user/user.h
+@@ -48,3 +48,5 @@ void printf(const char *, ...) __attribute__((format(printf, 1, 2)));
+ // umalloc.c
+ void *malloc(uint);
+ void free(void *);
++
++int setpriority(int, int);
+diff --git a/xv6/user/usys.pl b/xv6/user/usys.pl
+index 4d054e8..93b2521 100755
+--- a/xv6/user/usys.pl
++++ b/xv6/user/usys.pl
+@@ -43,3 +43,5 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++
++entry("setpriority");
+-- 
+2.25.1
+
